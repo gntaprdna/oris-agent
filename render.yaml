@@ -1,0 +1,19 @@
+# render.yaml — Blueprint deploy otomatis di Render.com
+# Docs: https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: oris-orion-insight
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python telegram_bot.py
+    plan: free
+    envVars:
+      - key: OPENROUTER_API_KEY
+        sync: false          # isi manual di Render dashboard
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false          # isi manual di Render dashboard
+      - key: APP_NAME
+        value: ORIS - Orion Insight
+      - key: PYTHON_VERSION
+        value: "3.11.0"
