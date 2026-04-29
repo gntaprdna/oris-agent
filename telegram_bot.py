@@ -13,7 +13,7 @@ import threading
 from dotenv import load_dotenv
 from flask import Flask
 from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
 
 from agent.core import run_with_fallback
 
@@ -166,6 +166,23 @@ async def cmd_sektor(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Error: {e}")
 
 
+async def cmd_chat(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Handle pesan teks biasa — langsung ke ORIS Researcher tanpa perlu command."""
+    text = update.message.text
+    if not text or not text.strip():
+        return
+
+    await update.message.chat.send_action("typing")
+    await update.message.reply_text("🔍 ORIS sedang menganalisa...")
+
+    try:
+        res = await run_with_fallback(text.strip(), agent_type="researcher")
+        await send_long(update, res.final_output)
+    except Exception as e:
+        logger.error(f"Error chat: {e}")
+        await update.message.reply_text(f"❌ Error: {e}")
+
+
 # ── Main ─────────────────────────────────────────────────────────────────────
 def main():
     token = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -207,6 +224,9 @@ def main():
     app.add_handler(CommandHandler("riset",   cmd_riset))
     app.add_handler(CommandHandler("banding", cmd_banding))
     app.add_handler(CommandHandler("sektor",  cmd_sektor))
+
+    # Handler pesan teks biasa (chat tanpa command)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, cmd_chat))
 
     logger.info("ORIS Telegram Bot started — polling...")
     app.run_polling(
