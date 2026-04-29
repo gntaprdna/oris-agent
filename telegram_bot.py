@@ -196,7 +196,25 @@ async def cmd_chat(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     try:
         res = await run_with_fallback(text.strip(), agent_type="researcher")
-        await process_and_send(update, res.final_output)
+
+        # Tentukan apakah query butuh laporan terformat dari Writer
+        kw_analisa = [
+            "analisa", "layak", "swing", "rekomendasi", "review",
+            "cek", "beli", "entry", "target", "kondisi", "fundamental",
+            "teknikal", "riset", "sinyal", "setup"
+        ]
+        needs_writer = any(k in text.lower() for k in kw_analisa)
+
+        if needs_writer:
+            await update.message.reply_text("✍️ ORIS Writer menyusun laporan...")
+            report = await run_with_fallback(
+                f"Tulis laporan analisa saham profesional berdasarkan data riset ini:\n\n{res.final_output}",
+                agent_type="writer"
+            )
+            await process_and_send(update, report.final_output)
+        else:
+            await process_and_send(update, res.final_output)
+
     except Exception as e:
         logger.error(f"Error chat: {e}")
         await update.message.reply_text(f"❌ Error: {e}")

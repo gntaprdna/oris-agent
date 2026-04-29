@@ -4,13 +4,15 @@ Memanggil endpoint https://web-production-9318e.up.railway.app/api/swing
 untuk mendapatkan swing setup terbaik dari Orion Alpha (signalbot-idx).
 """
 import os
+import time
 import requests
 from agents import function_tool
 
 # ── Config ────────────────────────────────────────────────────────────────────
 _BASE_URL = os.getenv("ORION_ALPHA_API_URL", "https://web-production-9318e.up.railway.app").rstrip("/")
 _API_KEY  = os.getenv("ORION_ALPHA_API_KEY", "")
-_TIMEOUT  = 30  # detik
+_TIMEOUT   = 30   # detik
+_MAX_RETRY = 2    # retry untuk error 502/503
 
 
 def _headers() -> dict:
@@ -38,20 +40,42 @@ def get_swing_setup(kode_saham: str) -> str:
     code = kode_saham.upper().strip()
     url  = f"{_BASE_URL}/api/swing?code={code}"
 
-    try:
-        resp = requests.get(url, headers=_headers(), timeout=_TIMEOUT)
-        resp.raise_for_status()
-        data = resp.json()
-    except requests.exceptions.ConnectionError:
-        return f"❌ Tidak bisa terhubung ke Orion Alpha API. Pastikan service Orion Alpha sedang berjalan."
-    except requests.exceptions.Timeout:
-        return f"❌ Orion Alpha API timeout ({_TIMEOUT}s). Coba lagi."
-    except requests.exceptions.HTTPError as e:
-        if resp.status_code == 401:
-            return f"❌ API Key tidak valid. Periksa konfigurasi ORION_ALPHA_API_KEY."
-        return f"❌ HTTP Error dari Orion Alpha: {e}"
-    except Exception as e:
-        return f"❌ Error memanggil Orion Alpha API: {e}"
+    # Retry untuk 502/503 (Railway kadang restart container)
+    last_err = None
+    for attempt in range(1, _MAX_RETRY + 1):
+        try:
+            resp = requests.get(url, headers=_headers(), timeout=_TIMEOUT)
+            if resp.status_code in (502, 503) and attempt < _MAX_RETRY:
+                time.sleep(3)  # tunggu 3 detik sebelum retry
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            last_err = None
+            break
+        except requests.exceptions.ConnectionError as e:
+            last_err = f"Tidak bisa terhubung ke Orion Alpha API."
+        except requests.exceptions.Timeout:
+            last_err = f"Orion Alpha API timeout ({_TIMEOUT}s)."
+        except requests.exceptions.HTTPError as e:
+            code_err = getattr(resp, 'status_code', 0)
+            if code_err == 401:
+                return f"Orion Alpha: API Key tidak valid. Periksa konfigurasi."
+            last_err = f"Orion Alpha service tidak tersedia sementara (HTTP {code_err})."
+            if attempt < _MAX_RETRY:
+                time.sleep(3)
+                continue
+        except Exception as e:
+            last_err = f"Error memanggil Orion Alpha: {e}"
+
+        if attempt < _MAX_RETRY:
+            continue
+
+    if last_err:
+        return (
+            f"Orion Alpha (swing setup) sedang tidak dapat diakses saat ini.\n"
+            f"Analisa swing tetap bisa dilakukan berdasarkan data teknikal (RSI, MACD, MA).\n"
+            f"Coba tanyakan kembali dalam beberapa menit."
+        )
 
     # ── Parse response ────────────────────────────────────────────────────────
     if data.get("error"):
