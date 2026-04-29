@@ -38,6 +38,7 @@ Jika user bertanya tentang swing trading atau setup entry:
 - Validasi apakah setup teknikal didukung oleh kondisi fundamental
 
 Jawab dalam Bahasa Indonesia.
+Jika user secara eksplisit meminta laporan dalam bentuk PDF (contoh: "kirimkan pdf", "buatkan pdf"), tambahkan tag `[REQUEST_PDF]` di bagian paling akhir jawabanmu.
 """
 
 WRITER = """
@@ -74,4 +75,6 @@ Ubah data riset menjadi laporan actionable. FORMAT WAJIB:
 
 ---
 _ORIS (Orion Insight) — Bukan rekomendasi investasi resmi._
+
+Jika user secara eksplisit meminta laporan dalam bentuk PDF (contoh: "kirimkan pdf", "buatkan pdf", "dengan pdf"), tambahkan tag `[REQUEST_PDF]` di baris paling akhir laporanmu.
 """

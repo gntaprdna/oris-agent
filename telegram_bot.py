@@ -16,6 +16,7 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
 
 from agent.core import run_with_fallback
+from utils.pdf_maker import generate_pdf_report
 
 load_dotenv()
 
@@ -62,6 +63,24 @@ async def send_long(update: Update, text: str):
     clean = escape_md(text)
     for chunk in split_message(clean):
         await update.message.reply_text(chunk)  # ← tidak pakai parse_mode
+
+
+async def process_and_send(update: Update, text: str):
+    """Process text, handle PDF request if present, and send message."""
+    if "[REQUEST_PDF]" in text:
+        text = text.replace("[REQUEST_PDF]", "")
+        pdf_path = "/tmp/oris_report.pdf"
+        try:
+            generate_pdf_report(text, pdf_path)
+            await send_long(update, text)
+            await update.message.reply_document(document=open(pdf_path, "rb"), filename="ORIS_Insight_Report.pdf")
+            os.remove(pdf_path)
+            return
+        except Exception as e:
+            logger.error(f"Failed to generate/send PDF: {e}")
+            await update.message.reply_text("⚠️ Gagal membuat file PDF laporan.")
+            
+    await send_long(update, text)
 
 
 # ── Command handlers ──────────────────────────────────────────────────────────
@@ -112,7 +131,7 @@ async def cmd_analisa(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"Tulis laporan analisa saham profesional berdasarkan:\n\n{res.final_output}",
             agent_type="writer"
         )
-        await send_long(update, report.final_output)
+        await process_and_send(update, report.final_output)
     except Exception as e:
         logger.error(f"Error analisa {kode}: {e}")
         await update.message.reply_text(f"❌ Error: {e}")
@@ -129,7 +148,7 @@ async def cmd_riset(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"Ambil data fundamental dan teknikal lengkap untuk {kode}. Gunakan semua tools.",
             agent_type="researcher"
         )
-        await send_long(update, res.final_output)
+        await process_and_send(update, res.final_output)
     except Exception as e:
         await update.message.reply_text(f"❌ Error: {e}")
 
@@ -145,7 +164,7 @@ async def cmd_banding(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"Bandingkan saham berikut dan tentukan yang paling menarik: {kode_list}",
             agent_type="researcher"
         )
-        await send_long(update, res.final_output)
+        await process_and_send(update, res.final_output)
     except Exception as e:
         await update.message.reply_text(f"❌ Error: {e}")
 
@@ -161,7 +180,7 @@ async def cmd_sektor(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"Rekomendasikan 2-3 saham terbaik di sektor {sektor} saat ini beserta alasan dan data teknikalnya.",
             agent_type="researcher"
         )
-        await send_long(update, res.final_output)
+        await process_and_send(update, res.final_output)
     except Exception as e:
         await update.message.reply_text(f"❌ Error: {e}")
 
@@ -177,7 +196,7 @@ async def cmd_chat(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     try:
         res = await run_with_fallback(text.strip(), agent_type="researcher")
-        await send_long(update, res.final_output)
+        await process_and_send(update, res.final_output)
     except Exception as e:
         logger.error(f"Error chat: {e}")
         await update.message.reply_text(f"❌ Error: {e}")
