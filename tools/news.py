@@ -1,6 +1,7 @@
 """ORIS News Tool — fetch berita saham dari yfinance + Google News RSS."""
 
 import re
+import datetime
 import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -12,22 +13,86 @@ def _clean(text: str) -> str:
     return re.sub(r"<[^>]+>", "", text or "").strip()
 
 
+def _now() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M WIB")
+
+
+@function_tool
+def get_ihsg_data(periode: str = "3mo") -> str:
+    """
+    Ambil data IHSG (Indeks Harga Saham Gabungan / ^JKSE) secara real-time.
+    Gunakan tool ini ketika user bertanya tentang kondisi IHSG, pasar IDX,
+    atau bursa saham Indonesia secara umum.
+    periode: 1mo | 3mo | 6mo | 1y
+    """
+    try:
+        import ta
+        df = yf.Ticker("^JKSE").history(period=periode)
+        if df.empty:
+            return "Gagal mengambil data IHSG (^JKSE). Coba lagi nanti."
+
+        df["RSI"]      = ta.momentum.RSIIndicator(df["Close"]).rsi()
+        df["MA20"]     = df["Close"].rolling(20).mean()
+        df["MA50"]     = df["Close"].rolling(50).mean()
+        df["BB_U"]     = ta.volatility.BollingerBands(df["Close"]).bollinger_hband()
+        df["BB_L"]     = ta.volatility.BollingerBands(df["Close"]).bollinger_lband()
+
+        last  = df.iloc[-1]
+        prev  = df.iloc[-2]
+        start = df.iloc[0]
+        pct_h = ((last["Close"] - prev["Close"]) / prev["Close"]) * 100
+        pct_p = ((last["Close"] - start["Close"]) / start["Close"]) * 100
+        r     = last["RSI"]
+        rs    = "OVERBOUGHT" if r > 70 else ("OVERSOLD" if r < 30 else "NORMAL")
+        last_date = df.index[-1].strftime("%Y-%m-%d") if hasattr(df.index[-1], "strftime") else str(df.index[-1])[:10]
+
+        # Tren MA
+        if last["Close"] > last["MA20"] > last["MA50"]:
+            tren = "UPTREND (Close > MA20 > MA50)"
+        elif last["Close"] < last["MA20"] < last["MA50"]:
+            tren = "DOWNTREND (Close < MA20 < MA50)"
+        else:
+            tren = "SIDEWAYS / MIXED"
+
+        return f"""=== DATA IHSG (^JKSE) [{periode}] === [{_now()}]
+Data terakhir : {last_date}
+Level IHSG    : {last['Close']:,.2f} | Hari: {pct_h:+.2f}% | Periode: {pct_p:+.2f}%
+Volume        : {int(last['Volume']):,}
+RSI (14)      : {r:.1f} → {rs}
+MA20          : {last['MA20']:,.2f}
+MA50          : {last['MA50']:,.2f}
+Tren          : {tren}
+Bollinger     : U {last['BB_U']:,.2f} | L {last['BB_L']:,.2f}
+High/Low ({periode}) : {df['High'].max():,.2f} / {df['Low'].min():,.2f}"""
+
+    except Exception as e:
+        return f"Gagal fetch data IHSG: {e}"
+
+
+
 @function_tool
 def get_stock_news(kode_saham: str, max_berita: int = 8) -> str:
     """
     Ambil berita terbaru terkait saham IDX dari Yahoo Finance.
-    Contoh: get_stock_news('PTRO') atau get_stock_news('BBCA')
+    WAJIB gunakan kode persis dari user. Untuk IHSG, gunakan 'IHSG'.
+    Contoh: get_stock_news('UNVR'), get_stock_news('BBCA'), get_stock_news('IHSG')
     """
     try:
-        ticker = kode_saham.upper().strip()
-        if not ticker.endswith(".JK"):
+        raw_kode = kode_saham.upper().strip()
+        # Mapping khusus untuk indeks
+        _SPECIAL = {"IHSG": "^JKSE", "JKSE": "^JKSE", "^JKSE": "^JKSE", "IDX": "^JKSE"}
+        if raw_kode in _SPECIAL:
+            ticker = _SPECIAL[raw_kode]
+        elif raw_kode.startswith("^") or raw_kode.endswith(".JK"):
+            ticker = raw_kode
+        else:
             ticker += ".JK"
 
         news_list = yf.Ticker(ticker).news or []
         if not news_list:
-            return f"Tidak ada berita terbaru untuk {kode_saham.upper()} di Yahoo Finance."
+            return f"Tidak ada berita terbaru untuk {raw_kode} ({ticker}) di Yahoo Finance."
 
-        result = f"=== BERITA TERBARU: {kode_saham.upper()} ===\n"
+        result = f"=== BERITA TERBARU: {raw_kode} ({ticker}) ===\n"
         for i, item in enumerate(news_list[:max_berita], 1):
             content = item.get("content", {})
             title   = _clean(content.get("title", item.get("title", "No title")))
