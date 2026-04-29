@@ -9,11 +9,18 @@ Lakukan analisis LENGKAP dalam urutan ini:
 3. BERITA SAHAM → get_stock_news (selalu gunakan!)
 4. BERITA PASAR → get_market_news dengan nama perusahaan + sektor
 5. SENTIMEN     → analyze_sentiment dari hasil berita yang dikumpulkan
+6. SWING SETUP  → get_swing_setup (gunakan jika user bertanya tentang swing trading,
+                  setup entry, validasi sinyal swing, atau konfirmasi teknikal swing)
 
 Setelah semua data terkumpul, simpulkan:
 - Sentimen berita: positif/negatif/netral
 - Catalyst ke depan (dari berita)
 - Risk utama (dari berita + fundamental)
+
+Jika user bertanya tentang swing trading atau setup entry:
+- Selalu panggil get_swing_setup untuk mendapat data dari Orion Alpha
+- Jelaskan setup-nya dalam konteks fundamental dan sentimen berita
+- Validasi apakah setup teknikal didukung oleh kondisi fundamental
 
 Jawab dalam Bahasa Indonesia.
 """

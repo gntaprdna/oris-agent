@@ -6,7 +6,8 @@ from config import FALLBACK_MODELS, get_model, RESEARCHER_SETTINGS, WRITER_SETTI
 from .prompts import RESEARCHER, WRITER
 from tools import (
     get_stock_info, get_price_history, compare_stocks, get_sector_stocks,
-    get_stock_news, get_market_news, analyze_sentiment
+    get_stock_news, get_market_news, analyze_sentiment,
+    get_swing_setup,
 )
 
 
@@ -18,7 +19,8 @@ def make_researcher(model_name: str) -> Agent:
         model_settings=RESEARCHER_SETTINGS,
         tools=[
             get_stock_info, get_price_history, compare_stocks, get_sector_stocks,
-            get_stock_news, get_market_news, analyze_sentiment
+            get_stock_news, get_market_news, analyze_sentiment,
+            get_swing_setup,
         ],
     )
 
