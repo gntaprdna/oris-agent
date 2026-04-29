@@ -4,32 +4,61 @@ from agents import function_tool
 import yfinance as yf
 import ta
 
+import datetime
+
+# Mapping kode khusus yang bukan format .JK biasa
+_SPECIAL_TICKERS = {
+    "IHSG":   "^JKSE",
+    "^JKSE":  "^JKSE",
+    "JKSE":   "^JKSE",
+    "IDX":    "^JKSE",
+}
+
 def _ticker(kode: str) -> str:
     kode = kode.upper().strip()
-    return kode if kode.endswith(".JK") else f"{kode}.JK"
+    # Cek dulu apakah kode khusus (IHSG, dll)
+    if kode in _SPECIAL_TICKERS:
+        return _SPECIAL_TICKERS[kode]
+    # Sudah pakai format ^XXXX atau sudah ada .JK
+    if kode.startswith("^") or kode.endswith(".JK"):
+        return kode
+    return f"{kode}.JK"
+
+def _now() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M WIB")
 
 @function_tool
 def get_stock_info(kode_saham: str) -> str:
-    """Ambil info fundamental saham IDX. Contoh: get_stock_info('BBCA')"""
+    """
+    Ambil info fundamental saham IDX secara REAL-TIME dari yfinance.
+    WAJIB gunakan kode saham PERSIS seperti yang diminta user.
+    Jangan gunakan kode saham lain selain yang diminta.
+    Contoh: get_stock_info('UNVR') untuk UNVR, get_stock_info('BBCA') untuk BBCA.
+    Untuk IHSG gunakan: get_stock_info('IHSG')
+    """
     try:
-        info = yf.Ticker(_ticker(kode_saham)).info
+        ticker_sym = _ticker(kode_saham)
+        info = yf.Ticker(ticker_sym).info
+        nama = info.get("longName") or info.get("shortName") or kode_saham.upper()
+        result = f"=== FUNDAMENTAL: {kode_saham.upper()} ({ticker_sym}) === [{_now()}]\n"
+        result += f"{'Nama':16s}: {nama}\n"
         fields = {
-            "Nama":        info.get("longName","N/A"), "Sektor": info.get("sector","N/A"),
-            "Industri":    info.get("industry","N/A"),
-            "Harga":       f"Rp {info.get('currentPrice',0):,.0f}",
-            "Market Cap":  f"Rp {info.get('marketCap',0):,.0f}",
-            "P/E Ratio":   info.get("trailingPE","N/A"), "P/B Ratio": info.get("priceToBook","N/A"),
-            "EPS":         info.get("trailingEps","N/A"),
-            "ROE":         f"{info.get('returnOnEquity',0)*100:.1f}%" if info.get("returnOnEquity") else "N/A",
-            "ROA":         f"{info.get('returnOnAssets',0)*100:.1f}%" if info.get("returnOnAssets") else "N/A",
-            "Debt/Equity": info.get("debtToEquity","N/A"),
-            "Div Yield":   f"{info.get('dividendYield',0)*100:.2f}%" if info.get("dividendYield") else "N/A",
-            "52W High":    f"Rp {info.get('fiftyTwoWeekHigh',0):,.0f}",
-            "52W Low":     f"Rp {info.get('fiftyTwoWeekLow',0):,.0f}",
-            "Beta":        info.get("beta","N/A"),
-            "Deskripsi":   (info.get("longBusinessSummary","")[:400]+"...") if info.get("longBusinessSummary") else "N/A",
+            "Sektor":      info.get("sector", "N/A"),
+            "Industri":    info.get("industry", "N/A"),
+            "Harga":       f"Rp {info.get('currentPrice', 0):,.0f}",
+            "Market Cap":  f"Rp {info.get('marketCap', 0):,.0f}",
+            "P/E Ratio":   info.get("trailingPE", "N/A"),
+            "P/B Ratio":   info.get("priceToBook", "N/A"),
+            "EPS":         info.get("trailingEps", "N/A"),
+            "ROE":         f"{info.get('returnOnEquity', 0)*100:.1f}%" if info.get("returnOnEquity") else "N/A",
+            "ROA":         f"{info.get('returnOnAssets', 0)*100:.1f}%" if info.get("returnOnAssets") else "N/A",
+            "Debt/Equity": info.get("debtToEquity", "N/A"),
+            "Div Yield":   f"{info.get('dividendYield', 0)*100:.2f}%" if info.get("dividendYield") else "N/A",
+            "52W High":    f"Rp {info.get('fiftyTwoWeekHigh', 0):,.0f}",
+            "52W Low":     f"Rp {info.get('fiftyTwoWeekLow', 0):,.0f}",
+            "Beta":        info.get("beta", "N/A"),
+            "Deskripsi":   (info.get("longBusinessSummary", "")[:400] + "...") if info.get("longBusinessSummary") else "N/A",
         }
-        result = f"=== FUNDAMENTAL: {kode_saham.upper()} ===\n"
         for k, v in fields.items():
             result += f"{k:16s}: {v}\n"
         return result
@@ -38,11 +67,18 @@ def get_stock_info(kode_saham: str) -> str:
 
 @function_tool
 def get_price_history(kode_saham: str, periode: str = "3mo") -> str:
-    """Histori harga + RSI, MACD, Bollinger Bands, MA20/MA50. periode: 1mo|3mo|6mo|1y"""
+    """
+    Ambil histori harga + indikator teknikal REAL-TIME dari yfinance.
+    WAJIB gunakan kode saham PERSIS seperti yang diminta user.
+    Jangan gunakan kode saham lain selain yang diminta.
+    Contoh: get_price_history('UNVR') untuk UNVR, get_price_history('IHSG') untuk IHSG.
+    periode: 1mo | 3mo | 6mo | 1y
+    """
     try:
-        df = yf.Ticker(_ticker(kode_saham)).history(period=periode)
+        ticker_sym = _ticker(kode_saham)
+        df = yf.Ticker(ticker_sym).history(period=periode)
         if df.empty:
-            return f"Tidak ada data untuk {kode_saham}"
+            return f"Tidak ada data untuk {kode_saham} ({ticker_sym}). Cek kode saham."
         df["RSI"]      = ta.momentum.RSIIndicator(df["Close"]).rsi()
         df["MACD"]     = ta.trend.MACD(df["Close"]).macd()
         df["MACD_Sig"] = ta.trend.MACD(df["Close"]).macd_signal()
@@ -51,22 +87,26 @@ def get_price_history(kode_saham: str, periode: str = "3mo") -> str:
         df["BB_L"]     = ta.volatility.BollingerBands(df["Close"]).bollinger_lband()
         df["MA20"]     = df["Close"].rolling(20).mean()
         df["MA50"]     = df["Close"].rolling(50).mean()
-        last = df.iloc[-1]; prev = df.iloc[-2]; start = df.iloc[0]
-        pct_p = ((last["Close"]-start["Close"])/start["Close"])*100
-        pct_h = ((last["Close"]-prev["Close"])/prev["Close"])*100
-        r = last["RSI"]
-        rs = "OVERBOUGHT" if r>70 else ("OVERSOLD" if r<30 else "NORMAL")
-        ms = "BULLISH" if last["MACD"]>last["MACD_Sig"] else "BEARISH"
-        bs = ("Atas BB" if last["Close"]>last["BB_U"] else ("Bawah BB" if last["Close"]<last["BB_L"] else "Dalam Band"))
-        return f"""=== TEKNIKAL: {kode_saham.upper()} ({periode}) ===
-Harga       : Rp {last["Close"]:,.0f} | Hari: {pct_h:+.2f}% | Periode: {pct_p:+.2f}%
-Volume      : {last["Volume"]:,.0f}
-RSI (14)    : {r:.1f} -> {rs}
-MACD        : {last["MACD"]:.2f} | Signal: {last["MACD_Sig"]:.2f} -> {ms}
-MACD Hist   : {last["MACD_H"]:.2f}
-Bollinger   : {bs} (U: Rp {last["BB_U"]:,.0f} | L: Rp {last["BB_L"]:,.0f})
-MA20        : Rp {last["MA20"]:,.0f} | MA50: Rp {last["MA50"]:,.0f}
-High/Low    : Rp {df["High"].max():,.0f} / Rp {df["Low"].min():,.0f}"""
+        last  = df.iloc[-1]; prev = df.iloc[-2]; start = df.iloc[0]
+        pct_p = ((last["Close"] - start["Close"]) / start["Close"]) * 100
+        pct_h = ((last["Close"] - prev["Close"]) / prev["Close"]) * 100
+        r  = last["RSI"]
+        rs = "OVERBOUGHT" if r > 70 else ("OVERSOLD" if r < 30 else "NORMAL")
+        ms = "BULLISH" if last["MACD"] > last["MACD_Sig"] else "BEARISH"
+        bs = ("Atas BB" if last["Close"] > last["BB_U"]
+              else ("Bawah BB" if last["Close"] < last["BB_L"] else "Dalam Band"))
+        # Tanggal data terakhir
+        last_date = df.index[-1].strftime("%Y-%m-%d") if hasattr(df.index[-1], "strftime") else str(df.index[-1])[:10]
+        return f"""=== TEKNIKAL: {kode_saham.upper()} ({ticker_sym}) [{periode}] === [{_now()}]
+Data terakhir : {last_date}
+Harga         : Rp {last['Close']:,.0f} | Hari: {pct_h:+.2f}% | Periode: {pct_p:+.2f}%
+Volume        : {last['Volume']:,.0f}
+RSI (14)      : {r:.1f} -> {rs}
+MACD          : {last['MACD']:.2f} | Signal: {last['MACD_Sig']:.2f} -> {ms}
+MACD Hist     : {last['MACD_H']:.2f}
+Bollinger     : {bs} (U: Rp {last['BB_U']:,.0f} | L: Rp {last['BB_L']:,.0f})
+MA20          : Rp {last['MA20']:,.0f} | MA50: Rp {last['MA50']:,.0f}
+High/Low      : Rp {df['High'].max():,.0f} / Rp {df['Low'].min():,.0f}"""
     except Exception as e:
         return f"Gagal teknikal {kode_saham}: {e}"
 
