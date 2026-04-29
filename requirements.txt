@@ -1,11 +1,29 @@
+# Core
 openai-agents>=0.0.16
 openai>=1.75.0
 python-dotenv>=1.0.0
+
+# Data & Teknikal
 yfinance>=0.2.54
 pandas>=2.2.0
 ta>=0.11.0
+
+# UI & CLI
 rich>=13.7.0
+
+# Bot & Web
 python-telegram-bot>=21.0
 flask>=3.0.0
+
+# PDF
 fpdf2>=2.8.0
 markdown>=3.0.0
+
+# Scheduler
+apscheduler>=3.10.0
+
+# Database (aktif untuk portfolio management)
+supabase>=2.0.0
+
+# Search (opsional — uncomment kalau web_search dipakai)
+# duckduckgo-search>=4.0.0

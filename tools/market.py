@@ -1,5 +1,6 @@
-"""ORIS News Tool — fetch berita saham dari yfinance + Google News RSS."""
-
+"""ORIS Tools — Berita pasar modal + sentimen.
+Dipindahkan dari tools/news.py → tools/market.py
+"""
 import re
 import datetime
 import urllib.request
@@ -31,22 +32,21 @@ def get_ihsg_data(periode: str = "3mo") -> str:
         if df.empty:
             return "Gagal mengambil data IHSG (^JKSE). Coba lagi nanti."
 
-        df["RSI"]      = ta.momentum.RSIIndicator(df["Close"]).rsi()
-        df["MA20"]     = df["Close"].rolling(20).mean()
-        df["MA50"]     = df["Close"].rolling(50).mean()
-        df["BB_U"]     = ta.volatility.BollingerBands(df["Close"]).bollinger_hband()
-        df["BB_L"]     = ta.volatility.BollingerBands(df["Close"]).bollinger_lband()
+        df["RSI"]  = ta.momentum.RSIIndicator(df["Close"]).rsi()
+        df["MA20"] = df["Close"].rolling(20).mean()
+        df["MA50"] = df["Close"].rolling(50).mean()
+        df["BB_U"] = ta.volatility.BollingerBands(df["Close"]).bollinger_hband()
+        df["BB_L"] = ta.volatility.BollingerBands(df["Close"]).bollinger_lband()
 
         last  = df.iloc[-1]
         prev  = df.iloc[-2]
         start = df.iloc[0]
-        pct_h = ((last["Close"] - prev["Close"]) / prev["Close"]) * 100
+        pct_h = ((last["Close"] - prev["Close"])  / prev["Close"])  * 100
         pct_p = ((last["Close"] - start["Close"]) / start["Close"]) * 100
         r     = last["RSI"]
         rs    = "OVERBOUGHT" if r > 70 else ("OVERSOLD" if r < 30 else "NORMAL")
         last_date = df.index[-1].strftime("%Y-%m-%d") if hasattr(df.index[-1], "strftime") else str(df.index[-1])[:10]
 
-        # Tren MA
         if last["Close"] > last["MA20"] > last["MA50"]:
             tren = "UPTREND (Close > MA20 > MA50)"
         elif last["Close"] < last["MA20"] < last["MA50"]:
@@ -69,7 +69,6 @@ High/Low ({periode}) : {df['High'].max():,.2f} / {df['Low'].min():,.2f}"""
         return f"Gagal fetch data IHSG: {e}"
 
 
-
 @function_tool
 def get_stock_news(kode_saham: str, max_berita: int = 8) -> str:
     """
@@ -79,14 +78,13 @@ def get_stock_news(kode_saham: str, max_berita: int = 8) -> str:
     """
     try:
         raw_kode = kode_saham.upper().strip()
-        # Mapping khusus untuk indeks
         _SPECIAL = {"IHSG": "^JKSE", "JKSE": "^JKSE", "^JKSE": "^JKSE", "IDX": "^JKSE"}
         if raw_kode in _SPECIAL:
             ticker = _SPECIAL[raw_kode]
         elif raw_kode.startswith("^") or raw_kode.endswith(".JK"):
             ticker = raw_kode
         else:
-            ticker += ".JK"
+            ticker = f"{raw_kode}.JK"
 
         news_list = yf.Ticker(ticker).news or []
         if not news_list:
@@ -99,7 +97,6 @@ def get_stock_news(kode_saham: str, max_berita: int = 8) -> str:
             summary = _clean(content.get("summary", ""))[:300]
             source  = content.get("provider", {}).get("displayName", "Unknown")
             pub     = content.get("pubDate", "")[:10]
-
             result += f"\n[{i}] {title}\n"
             result += f"    📰 {source} | 📅 {pub}\n"
             if summary:
@@ -116,7 +113,6 @@ def get_market_news(topik: str = "IHSG saham Indonesia") -> str:
     Ambil berita pasar modal Indonesia via Google News RSS.
     Contoh: get_market_news('PTRO Petrosea')
             get_market_news('IHSG market outlook')
-            get_market_news('coal mining Indonesia')
     """
     try:
         query   = urllib.parse.quote(topik)
@@ -134,11 +130,10 @@ def get_market_news(topik: str = "IHSG saham Indonesia") -> str:
 
         result = f"=== BERITA GOOGLE NEWS: {topik.upper()} ===\n"
         for i, item in enumerate(items, 1):
-            title   = _clean(item.findtext("title", ""))
-            source  = _clean(item.findtext("source", ""))
-            pub     = item.findtext("pubDate", "")[:16]
-            desc    = _clean(item.findtext("description", ""))[:250]
-
+            title  = _clean(item.findtext("title", ""))
+            source = _clean(item.findtext("source", ""))
+            pub    = item.findtext("pubDate", "")[:16]
+            desc   = _clean(item.findtext("description", ""))[:250]
             result += f"\n[{i}] {title}\n"
             result += f"    📰 {source} | 📅 {pub}\n"
             if desc:
@@ -155,23 +150,26 @@ def analyze_sentiment(teks_berita: str) -> str:
     Analisis sentimen manual dari kumpulan teks berita.
     Gunakan setelah get_stock_news atau get_market_news untuk scoring sentimen.
     """
-    positif = ["naik", "profit", "laba", "tumbuh", "ekspansi", "kontrak", "proyek",
-               "dividen", "buyback", "upgrade", "bullish", "rebound", "capex",
-               "pertumbuhan", "optimis", "kinerja baik", "meningkat", "surplus"]
-    negatif = ["turun", "rugi", "melemah", "koreksi", "bearish", "penurunan",
-               "gagal", "downgrade", "hutang", "bangkrut", "defisit", "suspensi",
-               "delisting", "penalty", "denda", "resesi", "inflasi", "sell-off"]
-
-    teks_lower  = teks_berita.lower()
-    skor_pos    = sum(teks_lower.count(w) for w in positif)
-    skor_neg    = sum(teks_lower.count(w) for w in negatif)
-    total       = skor_pos + skor_neg
+    positif = [
+        "naik", "profit", "laba", "tumbuh", "ekspansi", "kontrak", "proyek",
+        "dividen", "buyback", "upgrade", "bullish", "rebound", "capex",
+        "pertumbuhan", "optimis", "kinerja baik", "meningkat", "surplus",
+    ]
+    negatif = [
+        "turun", "rugi", "melemah", "koreksi", "bearish", "penurunan",
+        "gagal", "downgrade", "hutang", "bangkrut", "defisit", "suspensi",
+        "delisting", "penalty", "denda", "resesi", "inflasi", "sell-off",
+    ]
+    teks_lower = teks_berita.lower()
+    skor_pos   = sum(teks_lower.count(w) for w in positif)
+    skor_neg   = sum(teks_lower.count(w) for w in negatif)
+    total      = skor_pos + skor_neg
 
     if total == 0:
         sentimen, skor = "NETRAL", 0.0
     else:
         skor = round((skor_pos - skor_neg) / total, 2)
-        if skor > 0.3:   sentimen = "POSITIF 🟢"
+        if skor > 0.3:    sentimen = "POSITIF 🟢"
         elif skor < -0.3: sentimen = "NEGATIF 🔴"
         else:             sentimen = "NETRAL 🟡"
 

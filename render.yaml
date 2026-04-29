@@ -1,4 +1,4 @@
-# render.yaml — Blueprint deploy otomatis di Render.com
+# render.yaml — Blueprint deploy orion-brain di Render.com
 # Docs: https://render.com/docs/blueprint-spec
 
 services:
@@ -6,14 +6,22 @@ services:
     name: oris-orion-insight
     runtime: python
     buildCommand: pip install -r requirements.txt
-    startCommand: python telegram_bot.py
+    startCommand: python bot/bot.py
     plan: free
     envVars:
       - key: OPENROUTER_API_KEY
-        sync: false          # isi manual di Render dashboard
+        sync: false           # isi manual di Render dashboard
       - key: TELEGRAM_BOT_TOKEN
-        sync: false          # isi manual di Render dashboard
+        sync: false           # isi manual di Render dashboard
+      - key: SUPABASE_URL
+        sync: false           # opsional — untuk long-term memory
+      - key: SUPABASE_KEY
+        sync: false           # opsional — untuk long-term memory
+      - key: ORION_ALPHA_API_URL
+        value: "https://web-production-9318e.up.railway.app"
+      - key: TELEGRAM_NOTIFY_CHAT_ID
+        sync: false           # opsional — untuk notifikasi scheduler
       - key: APP_NAME
-        value: ORIS - Orion Insight
+        value: "ORIS - Orion Insight"
       - key: PYTHON_VERSION
         value: "3.11.0"

@@ -1,0 +1,38 @@
+app:
+  name: "ORIS - Orion Insight"
+  version: "2.0.0"
+
+llm:
+  provider: openrouter
+  fallback_models:
+    - "openrouter/auto"
+    - "google/gemma-3-27b-it:free"
+    - "meta-llama/llama-3.3-70b-instruct:free"
+    - "microsoft/phi-4-reasoning-plus:free"
+    - "deepseek/deepseek-v3-base:free"
+
+agents:
+  researcher:
+    temperature: 0.2
+    max_tokens: 4096
+  writer:
+    temperature: 0.6
+    max_tokens: 8192
+  portfolio_monitor:
+    temperature: 0.1
+    max_tokens: 2048
+
+memory:
+  short_term: true
+  long_term: false        # set true setelah Supabase disetup
+  vector_store: false     # opsional, future feature
+
+scheduler:
+  morning_brief:
+    hour: 7
+    minute: 0
+    timezone: "Asia/Jakarta"
+  portfolio_monitor:
+    interval_minutes: 30
+    market_open_hour: 9
+    market_close_hour: 16
