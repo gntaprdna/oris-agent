@@ -25,7 +25,8 @@ from config.settings import PORT
 from tools.portfolio import (
     save_position, get_portfolio, get_open_positions,
     get_trade_history, close_position, update_position,
-    get_portfolio_summary,
+    get_portfolio_summary, calc_pnl, get_equity_summary,
+    get_modal, set_user_pref,
 )
 from utils.export_xlsx import generate_portfolio_xlsx
 
@@ -305,42 +306,102 @@ async def cmd_beli(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_posisi(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """Tampilkan semua posisi open."""
+    """Tampilkan equity overview + semua posisi open dengan PnL net + fee."""
     user_id = str(update.effective_user.id)
     try:
-        positions = get_portfolio(user_id)
-        open_pos  = [p for p in positions if p.get("status") == "open"]
+        import yfinance as yf
+        positions = get_open_positions(user_id)
 
-        if not open_pos:
-            await update.message.reply_text("📭 Tidak ada posisi open saat ini.")
+        # ── Fetch harga semua kode sekaligus ──────────────────────────────
+        price_map: dict[str, float] = {}
+        for p in positions:
+            kode = p.get("kode", "")
+            try:
+                price_map[kode] = float(
+                    yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice") or 0
+                )
+            except Exception:
+                price_map[kode] = float(p.get("entry_price", 0))
+
+        # ── Equity summary (dengan harga terkini) ─────────────────────────
+        equity = get_equity_summary(user_id, price_map)
+        modal       = equity["modal"]
+        eq_val      = equity["equity"]
+        cash        = equity["cash"]
+        float_pnl   = equity["floating_pnl"]
+        real_pnl    = equity["realized_pnl"]
+        eq_pct      = equity["equity_pct"]
+        cash_pct    = equity["cash_pct"]
+        open_pct    = equity["open_pct"]
+        n_closed    = equity["n_closed"]
+
+        def _bar(pct, width=10):
+            filled = round(min(100, max(0, pct)) / 100 * width)
+            return "▰" * filled + "▱" * (width - filled)
+
+        eq_icon = "📈" if eq_pct >= 0 else "📉"
+        lines   = [
+            f"💼 *Equity* {eq_icon} `Rp {eq_val:,.0f}`",
+            f"   _{eq_pct:+.2f}% dari modal Rp {modal:,.0f}_",
+            "",
+            f"`{_bar(cash_pct)}`  Cash {cash_pct:>4.0f}%  `Rp {cash:,.0f}`",
+            f"`{_bar(open_pct)}`  Open {open_pct:>4.0f}%  `Rp {equity['committed']:,.0f}`",
+            "",
+            f"💹 Realized  *{real_pnl:+,.0f}*  _({n_closed} closed)_",
+            f"📊 Floating  *{float_pnl:+,.0f}*  _({len(positions)} open)_",
+        ]
+
+        if cash < 0:
+            lines.append("\_\_ ⚠️ Cash negatif — set modal: `/modal ANGKA`\_\_")
+
+        if not positions:
+            lines.append("\n📭 _Tidak ada posisi open saat ini._")
+            lines.append("\nGunakan `/beli KODE QTY ENTRY SL TP1` untuk catat posisi.")
+            await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
             return
 
-        import yfinance as yf
-        lines = [f"📊 *Portfolio Open ({len(open_pos)} posisi)*\n"]
-        for p in open_pos:
+        lines.append("")
+        lines.append("─" * 24)
+
+        # ── Card per posisi ───────────────────────────────────────────────
+        for p in positions:
             kode  = p["kode"]
-            entry = p["entry_price"]
-            qty   = p.get("quantity", 1)
-            sl    = p.get("sl", 0)
-            tp1   = p.get("tp1", 0)
+            price = price_map.get(kode, float(p["entry_price"]))
+            pnl_d = calc_pnl(p, price, user_id=user_id)
 
-            # Cek harga terkini
-            try:
-                price = yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice", 0)
-                pct   = ((price - entry) / entry) * 100 if entry else 0
-                pnl   = (price - entry) * qty
-                price_str = f"Rp {price:,.0f} ({pct:+.1f}%) | PnL: Rp {pnl:+,.0f}"
-            except:
-                price_str = "(gagal fetch harga)"
+            entry     = pnl_d["entry"]
+            net_pnl   = pnl_d["net_pnl"]
+            gross_pnl = pnl_d["gross_pnl"]
+            total_fee = pnl_d["total_fee"]
+            pct       = pnl_d["pct_pnl"]
+            warning   = pnl_d.get("warning")
+            tp1       = pnl_d.get("tp1") or 0
+            tp2       = pnl_d.get("tp2")
+            sl        = pnl_d.get("sl") or 0
 
-            sl_icon  = "🔴" if sl and price and price <= sl * 1.02 else "🛑"
-            tp1_icon = "✅" if tp1 and price and price >= tp1 * 0.98 else "🎯"
+            pnl_icon = "🟢" if net_pnl >= 0 else "🔴"
 
-            lines.append(
-                f"*{kode}* — Entry: Rp {entry:,.0f} | Lot: {qty}\n"
-                f"  💰 {price_str}\n"
-                f"  {sl_icon} SL: Rp {sl:,.0f}  {tp1_icon} TP1: Rp {tp1:,.0f}\n"
-            )
+            card = [
+                f"{pnl_icon} *{kode}* — Entry: `Rp {entry:,.0f}` | Lot: {pnl_d['quantity']}",
+                f"   💰 `Rp {price:,.0f}` ({pct:+.1f}%)",
+                f"   Net PnL: `Rp {net_pnl:+,.0f}`",
+                f"   _gross Rp {gross_pnl:+,.0f} | fee Rp {total_fee:,.0f}_",
+            ]
+
+            # SL / TP
+            sl_icon  = "🔴" if sl and price <= float(sl) * 1.01 else "🛑"
+            tp1_icon = "✅" if tp1 and price >= float(tp1) * 0.99 else "🎯"
+            card.append(f"   {sl_icon} SL `{sl:,.0f}`  {tp1_icon} TP1 `{tp1:,.0f}`" +
+                        (f"  🎯 TP2 `{float(tp2):,.0f}`" if tp2 else ""))
+
+            if warning:
+                card.append(f"   {warning}")
+
+            lines.extend(card)
+            lines.append("")
+
+        lines.append("_Fee: beli 0.15% | jual 0.25% (IDX default)_")
+        lines.append("/modal — set modal awal | /export — download Excel")
 
         await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
@@ -354,88 +415,123 @@ async def cmd_jual(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     /jual BBCA [exit_price]  — tutup posisi dengan harga exit
     Contoh:
       /jual BBCA 10200        ← tutup di harga 10200
-      /jual BBCA              ← tutup tanpa harga (pakai harga pasar)
+      /jual BBCA              ← tutup di harga pasar terkini
     """
     if not ctx.args:
-        await update.message.reply_text("⚠️ Format: `/jual KODE [HARGA_EXIT]`\nContoh: `/jual BBCA 10200`", parse_mode="Markdown")
+        await update.message.reply_text(
+            "⚠️ Format: `/jual KODE [HARGA_EXIT]`\nContoh: `/jual BBCA 10200`",
+            parse_mode="Markdown")
         return
 
     kode    = ctx.args[0].upper()
     user_id = str(update.effective_user.id)
 
-    # Coba ambil harga exit dari args, atau fetch dari market
     if len(ctx.args) > 1:
         try:
             exit_price = float(ctx.args[1])
         except ValueError:
-            await update.message.reply_text("⚠️ Harga exit harus angka. Contoh: `/jual BBCA 10200`", parse_mode="Markdown")
+            await update.message.reply_text(
+                "⚠️ Harga exit harus angka. Contoh: `/jual BBCA 10200`",
+                parse_mode="Markdown")
             return
     else:
-        # Fetch harga terkini
         try:
             import yfinance as yf
-            exit_price = yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice", 0)
+            exit_price = float(yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice") or 0)
         except Exception:
-            exit_price = 0
+            exit_price = 0.0
 
     try:
         result = close_position(kode, exit_price, "closed", user_id)
         if result is None:
-            await update.message.reply_text(f"⚠️ Posisi *{kode}* tidak ditemukan atau sudah ditutup.", parse_mode="Markdown")
+            await update.message.reply_text(
+                f"⚠️ Posisi *{kode}* tidak ditemukan atau sudah ditutup.",
+                parse_mode="Markdown")
             return
 
-        pnl   = result.get("realized_pnl", 0) or 0
-        entry = result.get("entry_price", 0)
-        qty   = result.get("quantity", 1)
-        icon  = "✅" if pnl >= 0 else "🔴"
+        pnl_d     = result.get("_pnl") or {}
+        entry     = float(result.get("entry_price", 0))
+        qty       = int(result.get("quantity", 1))
+        net_pnl   = float(pnl_d.get("net_pnl",   result.get("realized_pnl", 0) or 0))
+        gross_pnl = float(pnl_d.get("gross_pnl", net_pnl))
+        total_fee = float(pnl_d.get("total_fee", 0))
+        pct_pnl   = float(pnl_d.get("pct_pnl",   0))
+        icon      = "✅" if net_pnl >= 0 else "🔴"
+        verdict   = "Profit" if net_pnl > 0 else ("Loss" if net_pnl < 0 else "Break-even")
 
-        await update.message.reply_text(
-            f"🔒 *Posisi {kode} ditutup*\n"
-            f"📌 Entry  : Rp {entry:,.0f}\n"
-            f"📤 Exit   : Rp {exit_price:,.0f}\n"
-            f"📦 Lot    : {qty}\n"
-            f"{icon} PnL    : Rp {pnl:+,.0f}\n\n"
-            f"Gunakan /history untuk lihat semua trade.",
-            parse_mode="Markdown",
+        msg = (
+            f"🔒 *Posisi {kode} ditutup — {verdict}*\n\n"
+            f"📌 Entry     : `Rp {entry:,.0f}`\n"
+            f"📤 Exit      : `Rp {exit_price:,.0f}`\n"
+            f"📦 Lot       : {qty}\n\n"
+            f"{icon} *Net PnL   : `Rp {net_pnl:+,.0f}` ({pct_pnl:+.2f}%)*\n"
+            f"   _gross `Rp {gross_pnl:+,.0f}` | fee `Rp {total_fee:,.0f}`_\n\n"
+            f"/history — lihat semua trade | /export — download Excel"
         )
+        await update.message.reply_text(msg, parse_mode="Markdown")
+
     except Exception as e:
         logger.error(f"cmd_jual error: {e}")
         await update.message.reply_text(f"❌ Error: {e}")
 
 
 async def cmd_history(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """Tampilkan riwayat trade yang sudah closed."""
-    user_id  = str(update.effective_user.id)
+    """Riwayat trade closed dengan win rate, total fee, hold duration."""
+    user_id = str(update.effective_user.id)
     try:
         trades = get_trade_history(user_id)
         if not trades:
-            await update.message.reply_text("📭 Belum ada trade history.")
+            await update.message.reply_text(
+                "📭 Belum ada trade history.\n\n"
+                "Tutup posisi dengan `/jual KODE HARGA` untuk mulai mencatat."
+            )
             return
 
-        total_pnl = sum(float(t.get("realized_pnl") or 0) for t in trades)
-        win       = sum(1 for t in trades if float(t.get("realized_pnl") or 0) >= 0)
-        winrate   = (win / len(trades)) * 100 if trades else 0
+        total_pnl = total_fee = total_gross = 0.0
+        wins = losses = 0
+        for t in trades:
+            ep    = float(t.get("exit_price") or t.get("entry_price") or 0)
+            pnl_d = calc_pnl(t, ep, user_id=user_id)
+            total_pnl   += pnl_d["net_pnl"]
+            total_fee   += pnl_d["total_fee"]
+            total_gross += pnl_d["gross_pnl"]
+            if pnl_d["net_pnl"] > 0:  wins += 1
+            elif pnl_d["net_pnl"] < 0: losses += 1
+
+        winrate = (wins / len(trades)) * 100 if trades else 0
+
+        def _compact(n):
+            s, v = ("+", abs(n)) if n >= 0 else ("-", abs(n))
+            if v >= 1_000_000: return f"{s}Rp {v/1_000_000:.1f}M"
+            if v >= 1_000:     return f"{s}Rp {v/1_000:.0f}k"
+            return f"{s}Rp {v:.0f}"
 
         lines = [
-            f"📈 *Trade History ({len(trades)} trade)*\n"
-            f"Win Rate : {winrate:.0f}% ({win}/{len(trades)})\n"
-            f"Total PnL: Rp {total_pnl:+,.0f}\n"
+            f"📋 *Trade History — {len(trades)} trade*",
+            f"WR: *{winrate:.0f}%* 🟢{wins} 🔴{losses}",
+            f"Net PnL  : `{_compact(total_pnl)}`",
+            f"Gross    : `{_compact(total_gross)}`",
+            f"Total Fee: `Rp {total_fee:,.0f}`",
+            "",
         ]
 
-        for t in trades[:10]:  # Max 10 baris
-            pnl    = float(t.get("realized_pnl") or 0)
-            icon   = "✅" if pnl >= 0 else "🔴"
-            status = {"tp_hit": "TP", "sl_hit": "SL", "closed": "Close"}.get(t.get("status"), "?")
+        for t in trades[:10]:
+            ep    = float(t.get("exit_price") or t.get("entry_price") or 0)
+            pnl_d = calc_pnl(t, ep, user_id=user_id)
+            net   = pnl_d["net_pnl"]
+            hold  = pnl_d.get("hold_days")
+            icon  = "✅" if net >= 0 else "🔴"
+            label = {"tp_hit": "TP", "sl_hit": "SL", "closed": "Close"}.get(t.get("status"), "?")
+            hold_str = f" · {hold}h" if hold else ""
             lines.append(
-                f"{icon} *{t['kode']}* [{status}] "
-                f"Entry: {t['entry_price']:,.0f} → Exit: {t.get('exit_price', 0):,.0f} "
-                f"| PnL: Rp {pnl:+,.0f}"
+                f"{icon} *{t['kode']}* [{label}]{hold_str}\n"
+                f"   {float(t.get('entry_price',0)):,.0f}→{ep:,.0f}"
+                f" | `{_compact(net)}` _fee {pnl_d['total_fee']:,.0f}_"
             )
 
         if len(trades) > 10:
-            lines.append(f"\n_...dan {len(trades)-10} trade lainnya. Gunakan /export untuk lihat semua._")
-        lines.append("\n/export — download semua sebagai Excel")
-
+            lines.append(f"\n_...{len(trades)-10} trade lagi. Gunakan /export._")
+        lines.append("\n/export — download Excel")
         await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
 
     except Exception as e:
@@ -469,6 +565,36 @@ async def cmd_export(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         logger.error(f"cmd_export error: {e}")
         await update.message.reply_text(f"❌ Error: {e}")
+
+
+async def cmd_modal(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """
+    /modal          — lihat modal saat ini
+    /modal 50000000 — set modal Rp 50 juta
+    """
+    user_id = str(update.effective_user.id)
+    if ctx.args:
+        try:
+            nominal = float(ctx.args[0].replace(".", "").replace(",", ""))
+            set_user_pref(user_id, "modal", str(nominal))
+            await update.message.reply_text(
+                f"✅ Modal awal diset: `Rp {nominal:,.0f}`\n"
+                f"Equity dan cash di /posisi akan dihitung dari nilai ini.",
+                parse_mode="Markdown"
+            )
+        except ValueError:
+            await update.message.reply_text(
+                "⚠️ Format: `/modal 50000000`\n"
+                "Contoh: `/modal 50000000` → Rp 50 juta",
+                parse_mode="Markdown"
+            )
+    else:
+        modal = get_modal(user_id)
+        await update.message.reply_text(
+            f"💰 Modal awal: `Rp {modal:,.0f}`\n"
+            f"_Ubah dengan: /modal ANGKA_",
+            parse_mode="Markdown"
+        )
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -517,6 +643,7 @@ def main():
     app.add_handler(CommandHandler("jual",    cmd_jual))
     app.add_handler(CommandHandler("history", cmd_history))
     app.add_handler(CommandHandler("export",  cmd_export))
+    app.add_handler(CommandHandler("modal",   cmd_modal))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, cmd_chat))
 
     logger.info("ORIS Telegram Bot v2 started — polling...")
