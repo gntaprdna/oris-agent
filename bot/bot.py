@@ -13,8 +13,11 @@ from datetime import datetime
 
 from dotenv import load_dotenv
 from flask import Flask
-from telegram import Update
-from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram.ext import (
+    Application, CommandHandler, MessageHandler,
+    CallbackQueryHandler, ContextTypes, filters,
+)
 
 # Import dari modul baru (orion-brain structure)
 from agent.core.executor import run_with_fallback
@@ -262,6 +265,55 @@ def _has_stock_code(text: str) -> bool:
     return len(stock_words) > 0
 
 
+# ── Inline Keyboard Builders ─────────────────────────────────────────────────
+
+def _kb_posisi_main() -> InlineKeyboardMarkup:
+    """Tombol utama di bawah /posisi."""
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("🔄 Refresh",  callback_data="port:refresh"),
+            InlineKeyboardButton("📋 History",  callback_data="port:history"),
+            InlineKeyboardButton("📊 Export",   callback_data="port:export"),
+        ],
+        [
+            InlineKeyboardButton("💰 Set Modal", callback_data="port:modal_info"),
+        ],
+    ])
+
+
+def _kb_after_beli(kode: str) -> InlineKeyboardMarkup:
+    """Tombol setelah /beli berhasil."""
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("💼 Lihat Posisi", callback_data="port:refresh"),
+        InlineKeyboardButton(f"🔒 Jual {kode}", callback_data=f"port:jual_market:{kode}"),
+    ]])
+
+
+def _kb_after_jual() -> InlineKeyboardMarkup:
+    """Tombol setelah /jual berhasil."""
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("💼 Posisi",   callback_data="port:refresh"),
+        InlineKeyboardButton("📋 History",  callback_data="port:history"),
+        InlineKeyboardButton("📊 Export",   callback_data="port:export"),
+    ]])
+
+
+def _kb_after_history() -> InlineKeyboardMarkup:
+    """Tombol setelah /history."""
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("💼 Posisi",  callback_data="port:refresh"),
+        InlineKeyboardButton("📊 Export", callback_data="port:export"),
+    ]])
+
+
+def _kb_jual_position(kode: str) -> list[InlineKeyboardButton]:
+    """Baris tombol Jual untuk satu posisi (dipakai di dalam keyboard posisi)."""
+    return [
+        InlineKeyboardButton(f"🔒 Jual {kode} (market)", callback_data=f"port:jual_market:{kode}"),
+        InlineKeyboardButton(f"📈 Analisa {kode}",       callback_data=f"port:analisa:{kode}"),
+    ]
+
+
 # ── Portfolio Command Handlers ────────────────────────────────────────────────
 async def cmd_beli(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """
@@ -296,7 +348,10 @@ async def cmd_beli(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         if tp2:
             msg += f"\n🎯 TP2   : Rp {tp2:,.0f}"
-        await update.message.reply_text(msg, parse_mode="Markdown")
+        await update.message.reply_text(
+            msg, parse_mode="Markdown",
+            reply_markup=_kb_after_beli(kode),
+        )
 
     except (ValueError, IndexError):
         await update.message.reply_text(usage, parse_mode="Markdown")
@@ -401,9 +456,24 @@ async def cmd_posisi(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             lines.append("")
 
         lines.append("_Fee: beli 0.15% | jual 0.25% (IDX default)_")
-        lines.append("/modal — set modal awal | /export — download Excel")
 
-        await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+        # Susun keyboard: tombol Jual per posisi + baris aksi utama
+        kb_rows = []
+        for p in positions:
+            kb_rows.append(_kb_jual_position(p["kode"]))
+        kb_rows.append([
+            InlineKeyboardButton("🔄 Refresh",  callback_data="port:refresh"),
+            InlineKeyboardButton("📋 History",  callback_data="port:history"),
+            InlineKeyboardButton("📊 Export",   callback_data="port:export"),
+        ])
+        kb_rows.append([
+            InlineKeyboardButton("💰 Set Modal", callback_data="port:modal_info"),
+        ])
+
+        await update.message.reply_text(
+            "\n".join(lines), parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(kb_rows),
+        )
 
     except Exception as e:
         logger.error(f"cmd_posisi error: {e}")
@@ -468,7 +538,11 @@ async def cmd_jual(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"   _gross `Rp {gross_pnl:+,.0f}` | fee `Rp {total_fee:,.0f}`_\n\n"
             f"/history — lihat semua trade | /export — download Excel"
         )
-        await update.message.reply_text(msg, parse_mode="Markdown")
+        await update.message.reply_text(
+            msg, parse_mode="Markdown",
+            reply_markup=_kb_after_jual(),
+        )
+
 
     except Exception as e:
         logger.error(f"cmd_jual error: {e}")
@@ -532,7 +606,10 @@ async def cmd_history(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if len(trades) > 10:
             lines.append(f"\n_...{len(trades)-10} trade lagi. Gunakan /export._")
         lines.append("\n/export — download Excel")
-        await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+        await update.message.reply_text(
+            "\n".join(lines), parse_mode="Markdown",
+            reply_markup=_kb_after_history(),
+        )
 
     except Exception as e:
         logger.error(f"cmd_history error: {e}")
@@ -597,6 +674,90 @@ async def cmd_modal(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
 
 
+# ── Inline Keyboard Callback Handler ─────────────────────────────────────────
+async def handle_portfolio_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Handle semua callback dari inline keyboard portfolio."""
+    query = update.callback_query
+    await query.answer()          # wajib, supaya loading spinner hilang
+
+    user_id = str(query.from_user.id)
+    data    = query.data or ""
+
+    # ── port:refresh → /posisi ────────────────────────────────────────────
+    if data == "port:refresh":
+        # Jalankan logic posisi, edit pesan lama
+        ctx.args = []
+        # Delegate ke cmd_posisi tapi dengan query.message sebagai target
+        fake_update = update
+        await query.message.delete()
+        await cmd_posisi(fake_update, ctx)
+        return
+
+    # ── port:history → /history ───────────────────────────────────────────
+    if data == "port:history":
+        await query.message.delete()
+        await cmd_history(update, ctx)
+        return
+
+    # ── port:export → /export ─────────────────────────────────────────────
+    if data == "port:export":
+        await cmd_export(update, ctx)
+        return
+
+    # ── port:modal_info → /modal (show current) ───────────────────────────
+    if data == "port:modal_info":
+        from tools.portfolio import get_modal
+        modal = get_modal(user_id)
+        await query.answer(
+            f"Modal: Rp {modal:,.0f}\nKetik /modal ANGKA untuk ubah.",
+            show_alert=True
+        )
+        return
+
+    # ── port:jual_market:KODE → jual di harga pasar ───────────────────────
+    if data.startswith("port:jual_market:"):
+        kode = data.split(":", 2)[2].upper()
+        try:
+            import yfinance as yf
+            exit_price = float(yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice") or 0)
+        except Exception:
+            exit_price = 0.0
+
+        from tools.portfolio import close_position, calc_pnl
+        result = close_position(kode, exit_price, "closed", user_id)
+        if result is None:
+            await query.answer(f"⚠️ Posisi {kode} tidak ditemukan.", show_alert=True)
+            return
+
+        pnl_d   = result.get("_pnl") or {}
+        net_pnl = float(pnl_d.get("net_pnl", result.get("realized_pnl", 0) or 0))
+        pct     = float(pnl_d.get("pct_pnl", 0))
+        icon    = "✅" if net_pnl >= 0 else "🔴"
+        verdict = "Profit" if net_pnl > 0 else ("Loss" if net_pnl < 0 else "BEP")
+
+        msg = (
+            f"🔒 *{kode} ditutup — {verdict}*\n"
+            f"Exit: `Rp {exit_price:,.0f}` | {icon} `{pct:+.2f}%`\n"
+            f"Net PnL: `Rp {net_pnl:+,.0f}`\n"
+            f"_gross {pnl_d.get('gross_pnl',0):+,.0f} | fee {pnl_d.get('total_fee',0):,.0f}_"
+        )
+        await query.message.reply_text(
+            msg, parse_mode="Markdown",
+            reply_markup=_kb_after_jual()
+        )
+        return
+
+    # ── port:analisa:KODE → analisa saham ────────────────────────────────
+    if data.startswith("port:analisa:"):
+        kode = data.split(":", 2)[2].upper()
+        await query.message.reply_text(
+            f"🔍 Menganalisa *{kode}*...", parse_mode="Markdown"
+        )
+        ctx.args = [kode]
+        await cmd_analisa(update, ctx)
+        return
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 def main():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -644,6 +805,7 @@ def main():
     app.add_handler(CommandHandler("history", cmd_history))
     app.add_handler(CommandHandler("export",  cmd_export))
     app.add_handler(CommandHandler("modal",   cmd_modal))
+    app.add_handler(CallbackQueryHandler(handle_portfolio_callback, pattern="^port:"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, cmd_chat))
 
     logger.info("ORIS Telegram Bot v2 started — polling...")
