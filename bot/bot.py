@@ -314,7 +314,47 @@ def _kb_jual_position(kode: str) -> list[InlineKeyboardButton]:
     ]
 
 
-# ── Portfolio Command Handlers ────────────────────────────────────────────────
+# ── Price Fetcher ─────────────────────────────────────────────────────────────
+def get_price_jk(kode: str, fallback: float = 0.0) -> float:
+    """
+    Ambil harga terkini saham IDX via yfinance.
+    Fallback chain: fast_info.lastPrice → history(1d) → history(5d) → fallback
+
+    Notes:
+    - yfinance .JK bisa delay ~15 menit (bukan real-time sejati)
+    - Di luar market hours, return harga penutupan hari terakhir
+    - fallback = entry_price agar PnL tidak jadi 0 kalau yfinance error
+    """
+    import yfinance as yf
+    ticker = yf.Ticker(f"{kode}.JK")
+
+    # Coba fast_info dulu (paling cepat)
+    try:
+        price = ticker.fast_info.get("lastPrice") or ticker.fast_info.get("last_price")
+        if price and float(price) > 0:
+            return float(price)
+    except Exception:
+        pass
+
+    # Fallback ke history 1 hari
+    try:
+        hist = ticker.history(period="1d", interval="1m")
+        if not hist.empty:
+            return float(hist["Close"].iloc[-1])
+    except Exception:
+        pass
+
+    # Fallback ke history 5 hari (untuk weekend/libur)
+    try:
+        hist = ticker.history(period="5d")
+        if not hist.empty:
+            return float(hist["Close"].iloc[-1])
+    except Exception:
+        pass
+
+    logger.warning(f"[price] Gagal fetch harga {kode}, pakai fallback {fallback:,.0f}")
+    return fallback
+
 async def cmd_beli(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """
     /beli BBCA 100 9500 9000 10500
@@ -364,19 +404,13 @@ async def cmd_posisi(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Tampilkan equity overview + semua posisi open dengan PnL net + fee."""
     user_id = str(update.effective_user.id)
     try:
-        import yfinance as yf
         positions = get_open_positions(user_id)
 
         # ── Fetch harga semua kode sekaligus ──────────────────────────────
         price_map: dict[str, float] = {}
         for p in positions:
             kode = p.get("kode", "")
-            try:
-                price_map[kode] = float(
-                    yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice") or 0
-                )
-            except Exception:
-                price_map[kode] = float(p.get("entry_price", 0))
+            price_map[kode] = get_price_jk(kode, fallback=float(p.get("entry_price", 0)))
 
         # ── Equity summary (dengan harga terkini) ─────────────────────────
         equity = get_equity_summary(user_id, price_map)
@@ -506,8 +540,7 @@ async def cmd_jual(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return
     else:
         try:
-            import yfinance as yf
-            exit_price = float(yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice") or 0)
+            exit_price = get_price_jk(kode, fallback=0.0)
         except Exception:
             exit_price = 0.0
 
@@ -718,8 +751,7 @@ async def handle_portfolio_callback(update: Update, ctx: ContextTypes.DEFAULT_TY
     if data.startswith("port:jual_market:"):
         kode = data.split(":", 2)[2].upper()
         try:
-            import yfinance as yf
-            exit_price = float(yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice") or 0)
+            exit_price = get_price_jk(kode, fallback=0.0)
         except Exception:
             exit_price = 0.0
 
