@@ -25,5 +25,8 @@ apscheduler>=3.10.0
 # Database (aktif untuk portfolio management)
 supabase>=2.0.0
 
+# Export XLSX
+openpyxl>=3.1.0
+
 # Search (opsional — uncomment kalau web_search dipakai)
 # duckduckgo-search>=4.0.0

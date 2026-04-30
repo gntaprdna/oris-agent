@@ -4,10 +4,12 @@ Jalankan lokal : python bot/telegram.py  (atau python -m bot.telegram)
 Deploy Render  : startCommand = python bot/telegram.py
 """
 import asyncio
+import io
 import logging
 import os
 import re
 import threading
+from datetime import datetime
 
 from dotenv import load_dotenv
 from flask import Flask
@@ -21,9 +23,12 @@ from workflows.analisa_flow import run_analisa, run_quick_research
 from utils.pdf_maker import generate_pdf_report
 from config.settings import PORT
 from tools.portfolio import (
-    save_position, get_portfolio, update_position,
+    save_position, get_portfolio, get_open_positions,
+    get_trade_history, close_position, update_position,
     get_portfolio_summary,
 )
+from utils.export_xlsx import generate_portfolio_xlsx
+
 
 load_dotenv()
 
@@ -346,22 +351,123 @@ async def cmd_posisi(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_jual(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """
-    /jual BBCA [alasan]  — tutup posisi (mark as closed)
+    /jual BBCA [exit_price]  — tutup posisi dengan harga exit
+    Contoh:
+      /jual BBCA 10200        ← tutup di harga 10200
+      /jual BBCA              ← tutup tanpa harga (pakai harga pasar)
     """
     if not ctx.args:
-        await update.message.reply_text("⚠️ Format: `/jual KODE`\nContoh: `/jual BBCA`", parse_mode="Markdown")
+        await update.message.reply_text("⚠️ Format: `/jual KODE [HARGA_EXIT]`\nContoh: `/jual BBCA 10200`", parse_mode="Markdown")
         return
+
     kode    = ctx.args[0].upper()
     user_id = str(update.effective_user.id)
+
+    # Coba ambil harga exit dari args, atau fetch dari market
+    if len(ctx.args) > 1:
+        try:
+            exit_price = float(ctx.args[1])
+        except ValueError:
+            await update.message.reply_text("⚠️ Harga exit harus angka. Contoh: `/jual BBCA 10200`", parse_mode="Markdown")
+            return
+    else:
+        # Fetch harga terkini
+        try:
+            import yfinance as yf
+            exit_price = yf.Ticker(f"{kode}.JK").fast_info.get("lastPrice", 0)
+        except Exception:
+            exit_price = 0
+
     try:
-        update_position(kode, "closed", user_id)
+        result = close_position(kode, exit_price, "closed", user_id)
+        if result is None:
+            await update.message.reply_text(f"⚠️ Posisi *{kode}* tidak ditemukan atau sudah ditutup.", parse_mode="Markdown")
+            return
+
+        pnl   = result.get("realized_pnl", 0) or 0
+        entry = result.get("entry_price", 0)
+        qty   = result.get("quantity", 1)
+        icon  = "✅" if pnl >= 0 else "🔴"
+
         await update.message.reply_text(
-            f"🔒 *Posisi {kode} ditutup.*\n"
-            f"Gunakan /posisi untuk lihat sisa portofolio.",
+            f"🔒 *Posisi {kode} ditutup*\n"
+            f"📌 Entry  : Rp {entry:,.0f}\n"
+            f"📤 Exit   : Rp {exit_price:,.0f}\n"
+            f"📦 Lot    : {qty}\n"
+            f"{icon} PnL    : Rp {pnl:+,.0f}\n\n"
+            f"Gunakan /history untuk lihat semua trade.",
             parse_mode="Markdown",
         )
     except Exception as e:
         logger.error(f"cmd_jual error: {e}")
+        await update.message.reply_text(f"❌ Error: {e}")
+
+
+async def cmd_history(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Tampilkan riwayat trade yang sudah closed."""
+    user_id  = str(update.effective_user.id)
+    try:
+        trades = get_trade_history(user_id)
+        if not trades:
+            await update.message.reply_text("📭 Belum ada trade history.")
+            return
+
+        total_pnl = sum(float(t.get("realized_pnl") or 0) for t in trades)
+        win       = sum(1 for t in trades if float(t.get("realized_pnl") or 0) >= 0)
+        winrate   = (win / len(trades)) * 100 if trades else 0
+
+        lines = [
+            f"📈 *Trade History ({len(trades)} trade)*\n"
+            f"Win Rate : {winrate:.0f}% ({win}/{len(trades)})\n"
+            f"Total PnL: Rp {total_pnl:+,.0f}\n"
+        ]
+
+        for t in trades[:10]:  # Max 10 baris
+            pnl    = float(t.get("realized_pnl") or 0)
+            icon   = "✅" if pnl >= 0 else "🔴"
+            status = {"tp_hit": "TP", "sl_hit": "SL", "closed": "Close"}.get(t.get("status"), "?")
+            lines.append(
+                f"{icon} *{t['kode']}* [{status}] "
+                f"Entry: {t['entry_price']:,.0f} → Exit: {t.get('exit_price', 0):,.0f} "
+                f"| PnL: Rp {pnl:+,.0f}"
+            )
+
+        if len(trades) > 10:
+            lines.append(f"\n_...dan {len(trades)-10} trade lainnya. Gunakan /export untuk lihat semua._")
+        lines.append("\n/export — download semua sebagai Excel")
+
+        await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+    except Exception as e:
+        logger.error(f"cmd_history error: {e}")
+        await update.message.reply_text(f"❌ Error: {e}")
+
+
+async def cmd_export(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Export seluruh portfolio (open + history) ke file XLSX."""
+    user_id = str(update.effective_user.id)
+    try:
+        await update.message.reply_text("📊 Menyiapkan file Excel...")
+        all_pos = get_portfolio(user_id)
+        if not all_pos:
+            await update.message.reply_text("📭 Portfolio kosong, tidak ada data untuk diekspor.")
+            return
+
+        xlsx_bytes = generate_portfolio_xlsx(all_pos)
+        filename   = f"ORIS_Portfolio_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+
+        await update.message.reply_document(
+            document=io.BytesIO(xlsx_bytes),
+            filename=filename,
+            caption=(
+                f"📊 *ORIS Portfolio Export*\n"
+                f"{len(all_pos)} posisi | "
+                f"Sheet: Open Positions + Trade History"
+            ),
+            parse_mode="Markdown",
+        )
+    except Exception as e:
+        logger.error(f"cmd_export error: {e}")
         await update.message.reply_text(f"❌ Error: {e}")
 
 
@@ -409,6 +515,8 @@ def main():
     app.add_handler(CommandHandler("beli",    cmd_beli))
     app.add_handler(CommandHandler("posisi",  cmd_posisi))
     app.add_handler(CommandHandler("jual",    cmd_jual))
+    app.add_handler(CommandHandler("history", cmd_history))
+    app.add_handler(CommandHandler("export",  cmd_export))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, cmd_chat))
 
     logger.info("ORIS Telegram Bot v2 started — polling...")
