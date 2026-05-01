@@ -60,7 +60,7 @@ FALLBACK_MODELS = [
 
 # ── Model settings per agent ──────────────────────────────────────────────────
 RESEARCHER_SETTINGS = ModelSettings(temperature=0.2, max_tokens=4096)
-WRITER_SETTINGS     = ModelSettings(temperature=0.6, max_tokens=8192)
+WRITER_SETTINGS     = ModelSettings(temperature=0.3, max_tokens=8192)
 MONITOR_SETTINGS    = ModelSettings(temperature=0.1, max_tokens=2048)
 
 # ── Feature flags ─────────────────────────────────────────────────────────────

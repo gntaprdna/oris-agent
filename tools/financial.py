@@ -42,23 +42,31 @@ def get_stock_info(kode_saham: str) -> str:
         ticker_sym = _ticker(kode_saham)
         info = yf.Ticker(ticker_sym).info
         nama = info.get("longName") or info.get("shortName") or kode_saham.upper()
+        price = info.get("currentPrice") or info.get("regularMarketPrice")
+        if not price or price == 0:
+            return (
+                f"⚠️ Data fundamental {kode_saham.upper()} tidak tersedia "
+                f"(harga = 0 atau null dari yfinance). "
+                f"Kemungkinan kode saham salah atau data belum tersedia."
+            )
         result = f"=== FUNDAMENTAL: {kode_saham.upper()} ({ticker_sym}) === [{_now()}]\n"
         result += f"{'Nama':16s}: {nama}\n"
+        mcap = info.get("marketCap")
         fields = {
-            "Sektor":      info.get("sector", "N/A"),
-            "Industri":    info.get("industry", "N/A"),
-            "Harga":       f"Rp {info.get('currentPrice', 0):,.0f}",
-            "Market Cap":  f"Rp {info.get('marketCap', 0):,.0f}",
-            "P/E Ratio":   info.get("trailingPE", "N/A"),
-            "P/B Ratio":   info.get("priceToBook", "N/A"),
-            "EPS":         info.get("trailingEps", "N/A"),
-            "ROE":         f"{info.get('returnOnEquity', 0)*100:.1f}%" if info.get("returnOnEquity") else "N/A",
-            "ROA":         f"{info.get('returnOnAssets', 0)*100:.1f}%" if info.get("returnOnAssets") else "N/A",
-            "Debt/Equity": info.get("debtToEquity", "N/A"),
-            "Div Yield":   f"{info.get('dividendYield', 0)*100:.2f}%" if info.get("dividendYield") else "N/A",
-            "52W High":    f"Rp {info.get('fiftyTwoWeekHigh', 0):,.0f}",
-            "52W Low":     f"Rp {info.get('fiftyTwoWeekLow', 0):,.0f}",
-            "Beta":        info.get("beta", "N/A"),
+            "Sektor":      info.get("sector") or "N/A",
+            "Industri":    info.get("industry") or "N/A",
+            "Harga":       f"Rp {price:,.0f}",
+            "Market Cap":  f"Rp {mcap:,.0f}" if mcap else "N/A",
+            "P/E Ratio":   info.get("trailingPE") or "N/A",
+            "P/B Ratio":   info.get("priceToBook") or "N/A",
+            "EPS":         info.get("trailingEps") or "N/A",
+            "ROE":         f"{info.get('returnOnEquity')*100:.1f}%" if info.get("returnOnEquity") else "N/A",
+            "ROA":         f"{info.get('returnOnAssets')*100:.1f}%" if info.get("returnOnAssets") else "N/A",
+            "Debt/Equity": info.get("debtToEquity") or "N/A",
+            "Div Yield":   f"{info.get('dividendYield')*100:.2f}%" if info.get("dividendYield") else "N/A",
+            "52W High":    f"Rp {info.get('fiftyTwoWeekHigh'):,.0f}" if info.get("fiftyTwoWeekHigh") else "N/A",
+            "52W Low":     f"Rp {info.get('fiftyTwoWeekLow'):,.0f}" if info.get("fiftyTwoWeekLow") else "N/A",
+            "Beta":        info.get("beta") or "N/A",
             "Deskripsi":   (info.get("longBusinessSummary", "")[:400] + "...") if info.get("longBusinessSummary") else "N/A",
         }
         for k, v in fields.items():
@@ -80,7 +88,9 @@ def get_price_history(kode_saham: str, periode: str = "3mo") -> str:
         ticker_sym = _ticker(kode_saham)
         df = yf.Ticker(ticker_sym).history(period=periode)
         if df.empty:
-            return f"Tidak ada data untuk {kode_saham} ({ticker_sym}). Cek kode saham."
+            return f"⚠️ Tidak ada data harga untuk {kode_saham} ({ticker_sym}). Kemungkinan kode saham salah atau data belum tersedia."
+        if df["Close"].iloc[-1] == 0:
+            return f"⚠️ Data teknikal {kode_saham} tidak valid (harga terakhir = 0). JANGAN gunakan angka ini."
         df["RSI"]      = ta.momentum.RSIIndicator(df["Close"]).rsi()
         df["MACD"]     = ta.trend.MACD(df["Close"]).macd()
         df["MACD_Sig"] = ta.trend.MACD(df["Close"]).macd_signal()
@@ -119,14 +129,18 @@ def compare_stocks(kode_list: str) -> str:
     for kode in [k.strip() for k in kode_list.split(",")]:
         try:
             info = yf.Ticker(_ticker(kode)).info
+            price = info.get("currentPrice") or info.get("regularMarketPrice")
+            if not price or price == 0:
+                rows.append({"Kode": kode.upper(), "Error": "Harga tidak tersedia"})
+                continue
             rows.append({
                 "Kode":    kode.upper(),
-                "Harga":   info.get("currentPrice", 0),
-                "P/E":     round(info.get("trailingPE", 0), 2),
-                "P/B":     round(info.get("priceToBook", 0), 2),
-                "ROE%":    round(info.get("returnOnEquity", 0) * 100, 1),
-                "DivYld%": round(info.get("dividendYield", 0) * 100, 2),
-                "Beta":    round(info.get("beta", 0), 2),
+                "Harga":   price,
+                "P/E":     round(info["trailingPE"], 2) if info.get("trailingPE") else "N/A",
+                "P/B":     round(info["priceToBook"], 2) if info.get("priceToBook") else "N/A",
+                "ROE%":    round(info["returnOnEquity"] * 100, 1) if info.get("returnOnEquity") else "N/A",
+                "DivYld%": round(info["dividendYield"] * 100, 2) if info.get("dividendYield") else "N/A",
+                "Beta":    round(info["beta"], 2) if info.get("beta") else "N/A",
             })
         except:
             rows.append({"Kode": kode.upper(), "Error": "N/A"})

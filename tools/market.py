@@ -6,8 +6,11 @@ import datetime
 import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 from agents import function_tool
 import yfinance as yf
+
+_NEWS_MAX_AGE_DAYS = 7
 
 
 def _clean(text: str) -> str:
@@ -90,17 +93,33 @@ def get_stock_news(kode_saham: str, max_berita: int = 8) -> str:
         if not news_list:
             return f"Tidak ada berita terbaru untuk {raw_kode} ({ticker}) di Yahoo Finance."
 
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=_NEWS_MAX_AGE_DAYS)
         result = f"=== BERITA TERBARU: {raw_kode} ({ticker}) ===\n"
-        for i, item in enumerate(news_list[:max_berita], 1):
+        count = 0
+        for item in news_list:
             content = item.get("content", {})
+            pub_str = content.get("pubDate", "")
+            # Filter berita lama
+            if pub_str:
+                try:
+                    pub_dt = datetime.datetime.fromisoformat(pub_str.replace("Z", "+00:00"))
+                    if pub_dt < cutoff:
+                        continue
+                except (ValueError, TypeError):
+                    pass  # keep if unparseable
             title   = _clean(content.get("title", item.get("title", "No title")))
             summary = _clean(content.get("summary", ""))[:300]
             source  = content.get("provider", {}).get("displayName", "Unknown")
-            pub     = content.get("pubDate", "")[:10]
-            result += f"\n[{i}] {title}\n"
+            pub     = pub_str[:10] if pub_str else "N/A"
+            count += 1
+            result += f"\n[{count}] {title}\n"
             result += f"    📰 {source} | 📅 {pub}\n"
             if summary:
                 result += f"    {summary}...\n"
+            if count >= max_berita:
+                break
+        if count == 0:
+            return f"Tidak ada berita terbaru (< {_NEWS_MAX_AGE_DAYS} hari) untuk {raw_kode}."
         return result
 
     except Exception as e:
@@ -128,16 +147,31 @@ def get_market_news(topik: str = "IHSG saham Indonesia") -> str:
         if not items:
             return f"Tidak ada berita untuk topik: {topik}"
 
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=_NEWS_MAX_AGE_DAYS)
         result = f"=== BERITA GOOGLE NEWS: {topik.upper()} ===\n"
-        for i, item in enumerate(items, 1):
+        count = 0
+        for item in items:
+            pub_raw = item.findtext("pubDate", "")
+            if pub_raw:
+                try:
+                    pub_dt = parsedate_to_datetime(pub_raw)
+                    if pub_dt < cutoff:
+                        continue
+                except (ValueError, TypeError):
+                    pass
             title  = _clean(item.findtext("title", ""))
             source = _clean(item.findtext("source", ""))
-            pub    = item.findtext("pubDate", "")[:16]
+            pub    = pub_raw[:16] if pub_raw else "N/A"
             desc   = _clean(item.findtext("description", ""))[:250]
-            result += f"\n[{i}] {title}\n"
+            count += 1
+            result += f"\n[{count}] {title}\n"
             result += f"    📰 {source} | 📅 {pub}\n"
             if desc:
                 result += f"    {desc}...\n"
+            if count >= 8:
+                break
+        if count == 0:
+            return f"Tidak ada berita terbaru (< {_NEWS_MAX_AGE_DAYS} hari) untuk topik: {topik}"
         return result
 
     except Exception as e:
@@ -179,4 +213,6 @@ def analyze_sentiment(teks_berita: str) -> str:
         f"Skor       : {skor:+.2f} (-1.0 sangat negatif → +1.0 sangat positif)\n"
         f"Kata Positif ditemukan: {skor_pos}\n"
         f"Kata Negatif ditemukan: {skor_neg}\n"
+        f"\n⚠️ Catatan: Sentimen dihitung berdasarkan keyword matching sederhana, "
+        f"bukan analisis AI. Gunakan sebagai indikator awal, bukan acuan utama."
     )

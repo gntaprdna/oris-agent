@@ -67,11 +67,20 @@ def get_swing_setup(kode_saham: str) -> str:
             continue
 
     if last_err:
-        return (
-            "Orion Alpha (swing setup) sedang tidak dapat diakses saat ini.\n"
-            "Analisa swing tetap bisa dilakukan berdasarkan data teknikal (RSI, MACD, MA).\n"
-            "Coba tanyakan kembali dalam beberapa menit."
-        )
+        # Fallback to local swing engine
+        try:
+            from tools.swing_engine import analyze_swing
+            local_data = analyze_swing(code)
+            if local_data:
+                return _format_local_swing(local_data)
+            else:
+                return f"📊 *Swing Setup {code}*\n\nTidak ada swing setup valid untuk {code} saat ini (Local Engine).\n\n_Saham mungkin tidak dalam kondisi setup yang kuat._"
+        except Exception as e:
+            return (
+                "⚠️ Data swing setup tidak tersedia saat ini.\n"
+                f"(API Error: {last_err} | Local Error: {e})\n"
+                "Analisa swing tetap bisa dilakukan berdasarkan data teknikal (RSI, MACD, MA)."
+            )
 
     if data.get("error"):
         return f"❌ Orion Alpha error untuk {code}: {data['error']}"
@@ -150,3 +159,44 @@ def get_swing_setup(kode_saham: str) -> str:
     ]
 
     return "\n".join(lines)
+
+
+def _format_local_swing(data: dict) -> str:
+    """Format output from local swing engine (analyze_swing)."""
+    code = data["code"]
+    price = data["price"]
+    score = data["score"]
+    rating = data["rating"]
+    reasons = data["reasons"]
+    
+    sl = data["sl"]
+    tp1 = data["tp1"]
+    tp2 = data["tp2"]
+    rr = data["rr"]
+    
+    lines = [
+        f"📊 *ORIS Local Engine — Swing Setup {code}*",
+        "",
+        f"⭐ Rating: {rating} (Score: {score}/10)",
+        f"💰 Harga: Rp {price:,.0f}",
+        "",
+        "🎯 *Alasan Entry:*",
+    ]
+    
+    for r in reasons:
+        lines.append(f"✔️ {r}")
+        
+    lines += [
+        "",
+        "📌 *Trading Plan:*",
+        f"   Entry: Rp {price:,.0f}",
+        f"🛑 Stop Loss : Rp {sl:,.0f}",
+        f"✅ Target 1  : Rp {tp1:,.0f}",
+        f"✅ Target 2  : Rp {tp2:,.0f}" if tp2 else "",
+        f"⚖️ Risk/Reward: 1:{rr}",
+        "",
+        "_Data dari ORIS Local Swing Engine (Fallback Mode)_",
+    ]
+    
+    return "\n".join(filter(None, lines))
+
